@@ -116,6 +116,7 @@ Postgres schema (`local/sql`). Vectors live in their own table so the embedding 
 ```mermaid
 erDiagram
     videos ||--o{ processing_runs : has
+    videos ||--o{ stage_timings : has
     videos ||--o{ audio_segments : has
     videos ||--o{ visual_segments : has
     visual_segments ||--o{ detected_objects : contains
@@ -139,6 +140,13 @@ erDiagram
         text stage
         text status
         timestamptz started_at
+    }
+    stage_timings {
+        uuid video_id FK
+        uuid run_id
+        text stage
+        text basis
+        float elapsed_s
     }
     audio_segments {
         uuid video_id FK
@@ -189,7 +197,7 @@ erDiagram
     }
 ```
 
-Videos have no universal field set, so the `videos` table keeps general metadata (name, source, link, duration, language) and the content-specific detail lives in the segment tables. `chunk_id` is deterministic (derived from `video_id` and the time range), which makes re-runs idempotent. `video_timelines` only points to the transcript JSON in object storage and holds its hash, so a rebuild that produces identical output is recognised and emits no event. `video_summaries` keeps the summary text with the model and transcript hash it came from. If pgvector becomes a limit, the same layout migrates to Qdrant by moving only `chunk_embeddings`.
+Videos have no universal field set, so the `videos` table keeps general metadata (name, source, link, duration, language) and the content-specific detail lives in the segment tables. `chunk_id` is deterministic (derived from `video_id` and the time range), which makes re-runs idempotent. `video_timelines` only points to the transcript JSON in object storage and holds its hash, so a rebuild that produces identical output is recognised and emits no event. `video_summaries` keeps the summary text with the model and transcript hash it came from. `stage_timings` is written by the run report, not by the workers: it keeps what is known about each stage's time in a run, with a `basis` column that says how far to trust it, and leaves unknown times empty. If pgvector becomes a limit, the same layout migrates to Qdrant by moving only `chunk_embeddings`.
 
 ## Scaling design
 

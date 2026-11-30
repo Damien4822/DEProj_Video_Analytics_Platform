@@ -334,3 +334,64 @@ def upsert_timeline(conn, video_id, timeline_uri, content_sha256, audio_count, v
         """,
         (video_id, timeline_uri, content_sha256, audio_count, visual_count),
     )
+
+
+def get_runs(conn, video_id):
+    """All processing_runs rows of a video, oldest first."""
+    return conn.execute(
+        "SELECT run_id::text AS run_id, stage, status, attempts, error, started_at, finished_at "
+        "FROM processing_runs WHERE video_id = %s ORDER BY started_at",
+        (video_id,),
+    ).fetchall()
+
+
+def get_run_facts(conn, video_id):
+    """What is stored for a video, as vidpipe.run_report expects it. None for an unknown video."""
+    facts = conn.execute(
+        """
+        SELECT v.title, v.duration_s, v.keyframe_count, v.audio_segment_count AS audio_expected,
+               (SELECT count(*) FROM visual_segments s WHERE s.video_id = v.video_id) AS frames_described,
+               (SELECT count(*) FROM audio_segments a WHERE a.video_id = v.video_id) AS audio_segments,
+               (SELECT count(*) FROM chunks c WHERE c.video_id = v.video_id) AS chunks,
+               EXISTS (SELECT 1 FROM video_timelines t WHERE t.video_id = v.video_id) AS has_timeline,
+               (SELECT m.model FROM video_summaries m WHERE m.video_id = v.video_id) AS summary_model
+        FROM videos v WHERE v.video_id = %s
+        """,
+        (video_id,),
+    ).fetchone()
+    if facts is None:
+        return None
+    facts["embeddings"] = conn.execute(
+        """
+        SELECT e.model, count(*) AS count, max(e.created_at) AS last_created_at
+        FROM chunk_embeddings e JOIN chunks c USING (chunk_id)
+        WHERE c.video_id = %s GROUP BY e.model ORDER BY e.model
+        """,
+        (video_id,),
+    ).fetchall()
+    return facts
+
+
+def save_stage_timings(conn, video_id, run_id, timings):
+    """Upsert one run's timings. A stored time is not replaced by 'unavailable' (for example when
+    the report is made again after the data it came from was replaced)."""
+    with conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO stage_timings (video_id, run_id, stage, model, basis, status,
+                                       started_at, finished_at, elapsed_s, note)
+            VALUES (%(video_id)s, %(run_id)s, %(stage)s, %(model)s, %(basis)s, %(status)s,
+                    %(started_at)s, %(finished_at)s, %(elapsed_s)s, %(note)s)
+            ON CONFLICT (video_id, run_id, stage, model) DO UPDATE SET
+                basis       = EXCLUDED.basis,
+                status      = EXCLUDED.status,
+                started_at  = EXCLUDED.started_at,
+                finished_at = EXCLUDED.finished_at,
+                elapsed_s   = EXCLUDED.elapsed_s,
+                note        = EXCLUDED.note,
+                recorded_at = now()
+            WHERE EXCLUDED.basis <> 'unavailable' OR stage_timings.basis = 'unavailable'
+            """,
+            [dict(t, video_id=video_id, run_id=run_id) for t in timings],
+        )
+

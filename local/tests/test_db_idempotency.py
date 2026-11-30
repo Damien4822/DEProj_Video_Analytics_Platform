@@ -218,3 +218,21 @@ def test_upserting_a_summary_twice_keeps_one_row_with_the_latest(conn, video_id)
 def test_database_rejects_an_empty_summary(conn, video_id):
     with pytest.raises(psycopg.errors.CheckViolation):
         db.upsert_summary(conn, video_id, "   ", "m", "aa")
+
+
+def test_stage_timings_keep_one_row_and_a_known_time_survives(conn, video_id):
+    from vidpipe.run_report import build_timings
+
+    run = str(uuid.uuid4())
+    db.record_stage(conn, run, video_id, "download", "started")
+    db.record_stage(conn, run, video_id, "download", "succeeded")
+    timings = build_timings(db.get_runs(conn, video_id), db.get_run_facts(conn, video_id))
+    db.save_stage_timings(conn, video_id, run, timings)
+    db.save_stage_timings(conn, video_id, run, timings)
+    lost = [dict(t, basis="unavailable", started_at=None, finished_at=None, elapsed_s=None)
+            for t in timings]
+    db.save_stage_timings(conn, video_id, run, lost)
+    rows = {r["stage"]: r for r in conn.execute(
+        "SELECT * FROM stage_timings WHERE video_id = %s", (video_id,)).fetchall()}
+    assert len(rows) == len(timings)
+    assert rows["download"]["basis"] == "tracked" and rows["download"]["elapsed_s"] is not None

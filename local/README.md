@@ -34,6 +34,7 @@ local/
 │   ├── init_storage.py      # idempotent bucket creation
 │   ├── apply_sql.py         # apply sql/*.sql to an existing database
 │   ├── check_models.py      # check (and optionally download) the models the pipeline needs
+│   ├── run_report.py        # check a finished run, save its stage timings, write a run record
 │   └── search.py            # semantic search over the embedded chunks
 ├── services/                # one folder per worker
 │   ├── downloader/  audio_worker/  frame_extractor/
@@ -42,6 +43,7 @@ local/
 │   └── embedder/            # chunk.ready -> vector in pgvector -> chunk.embedded
 ├── sql/                     # schema DDL, run on first Postgres start
 ├── tests/                   # unit tests and DB idempotency tests
+├── runs/                    # run records written by run_report.py (created on first use)
 ├── demo/                    # the notebook experiments
 │   ├── Setup.ipynb          # env checks + sample downloads
 │   ├── audio/transcript.ipynb
@@ -246,9 +248,39 @@ SELECT * FROM video_progress WHERE video_id = '<video_id>';               -- fra
 SELECT model, dim, count(*) FROM chunk_embeddings GROUP BY model, dim;   -- one row per model, 384 for the default and 1024 for bge-m3
 ```
 
-The run passes when: every stage succeeded, the `pipeline.errors` topic is empty in Kafka UI, `chunks` equals `embedded`, `pytest` reports no skipped database tests, and `search.py` returns timestamped chunks from the video. Record the date, the video length and the time per stage here. Only then change the status rows in [Status and next steps](#status-and-next-steps) from "not yet run end to end" to "run".
+The run passes when: every stage succeeded, the `pipeline.errors` topic is empty in Kafka UI, `chunks` equals `embedded`, `pytest` reports no skipped database tests, and `search.py` returns timestamped chunks from the video. Record the run with the report below. Only then change the status rows in [Status and next steps](#status-and-next-steps) from "not yet run end to end" to "run".
 
-**Run record (local, containers):** 54 min lecture (3242 s, 3001 keyframes, 1149 audio segments), 93 chunks, all embedded with `bge-small` and with `bge-m3`. Total about 4 hours on a CPU VM from submit to the last stage; per-stage times were not recorded, but the vision stage (Florence-2 on every keyframe) is the slow one, and `chunks` stays 0 until it finishes.
+**Run record (local, containers):** 54 min lecture (3242 s, 3001 keyframes, 1149 audio segments), 93 chunks, all embedded with `bge-small` and with `bge-m3`. Total about 4 hours on a CPU VM from submit to the last stage; per-stage times were not noted at the time (the [run report](#record-a-run) can recover some of them if that database still exists), but the vision stage (Florence-2 on every keyframe) is the slow one, and `chunks` stays 0 until it finishes.
+
+### Record a run
+
+From `local/`, with Postgres up. The `stage_timings` table comes from `sql/007_run_timings.sql`; on a database created before it, run `python scripts/apply_sql.py` once.
+
+```bash
+python scripts/run_report.py <video_id>                  # latest ingest of this video
+python scripts/run_report.py <video_id> --run <run_id>   # an older run
+python scripts/run_report.py <video_id> --no-save        # report only, no write to stage_timings
+```
+
+It prints a Markdown record, writes it to `local/runs/<video_id>_<run>.md` and saves the timings to `stage_timings`. It works on past runs, as long as the database still has them.
+
+- **Verdicts** are given separately for "ingest to semantic search" and for "transcript and summary". They cover only what the database shows: the report lists the Kafka error topic, `pytest` and search quality as boxes to tick by hand.
+- **Data checks are per video, not per run.** Counts such as chunks and vectors are what is stored now, even when an earlier run made them.
+- **Each timing has a basis**, and an unknown time stays empty:
+
+| Basis | Meaning | Typical stages |
+|---|---|---|
+| `tracked` | start and finish were both recorded | download, audio, frames, summary |
+| `finish_only` | only the finish is known | chunks, timeline |
+| `window` | derived from other stages' times, so it includes waiting | vision, embed, total |
+| `unavailable` | nothing usable was stored | any |
+
+All times are clock times. Stages overlap and share the CPU, so do not add them up, and do not read a `window` as model time. A replayed stage keeps its first start, so its elapsed time can look too long. Reporting a run again updates its rows, but never replaces a stored time with `unavailable`.
+
+```sql
+SELECT stage, model, basis, elapsed_s, note FROM stage_timings
+WHERE video_id = '<video_id>' AND run_id = '<run_id>' ORDER BY finished_at;
+```
 
 ## Failures and tests
 
@@ -282,6 +314,7 @@ The pipeline has been run and verified from ingest through to semantic search. T
 | Timeline builder (whole-video transcript JSON, same shape as the notebook output) | Written, tests pass; not yet run end to end |
 | Summarizer (local LLM through Ollama: short summary with key moments, from the transcript) | Written, tests pass with a fake LLM; started in a container against Ollama (`qwen2.5:3b`) on the 54 min lecture. Mark it as run once `video_summaries` has the row |
 | Embedder (sentence-transformers, default `BAAI/bge-small-en-v1.5`: one vector per chunk in pgvector) and the `scripts/search.py` semantic search | Verified end to end in containers with both `bge-small` and `bge-m3` (93 of 93 chunks embedded with each); search returns sensible timestamped chunks, but short keyword-like queries do not always rank the exact phrase first (hybrid search would help) |
+| Run report (`scripts/run_report.py`) and `stage_timings` table | Written, unit-tested; SQL checked on a plain Postgres with a stand-in for pgvector; not yet run against the pipeline database |
 | Postgres schema | Tables for `videos`, `processing_runs`, audio, visual, chunk, timeline and embeddings (with views for segment end times and per-video progress); those on the path to semantic search are verified |
 
 The notebooks are the proof of the extraction logic; the Kafka services move the same logic into independent, scalable workers.
