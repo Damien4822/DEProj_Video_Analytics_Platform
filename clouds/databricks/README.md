@@ -20,7 +20,7 @@ Terraform, notebooks and a helper script for the Databricks (lakehouse/batch) va
 | Terraform provider works from outside the workspace. | Outbound internet is limited, and video sites may challenge cloud IPs, so downloads happen on a local machine. |
 | | Nothing here is event-driven: a notebook is started by hand per video, so there is no queue, partitioning or autoscaling to measure. |
 
-**Why move on to AWS.** The goal of the cloud work is to show scaling: several workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL submitted to start processing as an event. Free Edition cannot show that, because its limits are quotas and a fixed single GPU, not configuration choices. AWS lets the same pipeline run with a configuration we choose and pay for only while it runs (see the AWS plan in the root README). Databricks stays as the lakehouse variant and the source of the baseline numbers.
+**Why move on to AWS.** The goal of the cloud work is to show scaling: several workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL submitted to start processing as an event. Free Edition cannot show that, because its limits are quotas and a fixed single GPU, not configuration choices. AWS lets the same pipeline run with a configuration we choose and pay for only while it runs (see the [AWS plan](../README.md#aws-plan)). Databricks stays as the lakehouse variant and the source of the baseline numbers.
 
 Division of labour: **Terraform declares the objects** (schema, volumes; later a job), **notebooks hold the processing code** and run on Databricks compute, and **local scripts** do what must happen on your own machine.
 
@@ -164,7 +164,7 @@ Serverless compute is small, so keep to one video at a time. Notebook 02 prints 
 
 ## Checking the local and Databricks runs against each other
 
-Notebooks 03 to 05 print the same quantities as the local SQL checks in the root README, so the two runs can be compared side by side: chunks per video, vectors per model with their dimension, and chunks versus embedded (which should be equal). Run both on the same video and the same embedding model. The numbers should be close but not necessarily identical: video ids differ (the local id comes from the URL or file hash, the Databricks one from the file name), and model outputs can differ slightly between machines.
+Notebooks 03 to 05 print the same quantities as the local SQL checks in [`local/README.md`](../../local/README.md#check-the-result-in-postgres), so the two runs can be compared side by side: chunks per video, vectors per model with their dimension, and chunks versus embedded (which should be equal). Run both on the same video and the same embedding model. The numbers should be close but not necessarily identical: video ids differ (the local id comes from the URL or file hash, the Databricks one from the file name), and model outputs can differ slightly between machines.
 
 ## Free Edition notes
 
@@ -174,6 +174,8 @@ Notebooks 03 to 05 print the same quantities as the local SQL checks in the root
 - Databricks compute IPs may be challenged by YouTube. Use `scripts/upload_video.py` instead of downloading in a notebook.
 
 ## Next
+
+Also planned: raw audio in Unity Catalog volumes, and serving embeddings through Databricks Vector Search (endpoints are restricted on Free Edition). If Spark is ever adopted, shared logic such as `FrameDescriber` is written once and used by both the Kafka worker and a Spark `mapInPandas` variant.
 
 1. `jobs.tf`: a serverless job that runs the notebooks in order.
 2. The summary stage is not ported: it needs an LLM server, which Free Edition does not give us.

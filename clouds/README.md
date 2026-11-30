@@ -1,18 +1,26 @@
 # Cloud stacks
 
-> **Under development.** Only the Databricks stack exists so far (Terraform, notebooks and a helper script). The AWS folder is empty and reserved for later.
-
 Infrastructure as code and run scripts for moving the pipeline off the local Docker Compose stack (`local/`). Each platform has its own folder, its own Terraform state and its own credentials, and is applied on its own.
 
-| Folder | Status | Purpose |
-|---|---|---|
-| [`databricks/`](databricks/README.md) | In progress | Lakehouse/batch variant on Databricks Free Edition: Terraform for the schema and volumes, notebooks for keyframes, Whisper and Florence, a local script to upload videos. |
-| `aws/` | Empty | Reserved for the AWS stacks (persistent and ephemeral). |
+| Folder | Purpose |
+|---|---|
+| [`databricks/`](databricks/README.md) | Lakehouse/batch variant on Databricks Free Edition: Terraform for the schema and volumes, notebooks for keyframes, Whisper and Florence, a local script to upload videos. |
+| `aws/` | Reserved for the AWS stacks (persistent and ephemeral). |
 
 ## Why two platforms
 
 - **Databricks (first):** validates the pipeline logic on managed cloud compute and gives baseline numbers (compute seconds per minute of video). Free Edition is quota-limited and serverless-only, so it cannot show scaling. Pros, cons and usage are in [`databricks/README.md`](databricks/README.md).
-- **AWS (next):** where scaling is tried with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. The plan is in the root README; the folder is empty until then.
+- **AWS (next):** where scaling is tried with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. The plan is [below](#aws-plan).
+
+## AWS plan
+
+- **Compute**: an EC2 GPU instance (g4dn.xlarge, Deep Learning AMI) for the vision and Whisper workers. It is started for a batch and terminated after, since a GPU is only worth paying for while it works.
+- **Storage**: S3 replaces the local RustFS store. The code already talks the S3 API, so this is an endpoint change.
+- **Infrastructure as code**: Terraform with two stacks. A *persistent* stack (S3, networking, IAM, database) and an *ephemeral* stack (the GPU instance) that can be applied and destroyed per run, with an auto-terminate safeguard.
+- **Access**: SSM Session Manager instead of open SSH ports.
+- **Prerequisite**: a GPU instance vCPU quota increase request.
+
+The mapping from local services to cloud services is in [`docs/architecture.md`](../docs/architecture.md#local-to-cloud-mapping).
 
 ## How credentials work
 
@@ -52,3 +60,10 @@ Start here: **[`databricks/README.md`](databricks/README.md)**. It also has the 
 - Python and `pip` for the helper scripts. Each platform lists its own packages in its own `requirements.txt`.
 
 Never commit credentials. `clouds/.gitignore` excludes `*.env` (but keeps `*.env.example`), `*.tfvars`, Terraform state and `.terraform/`.
+
+## Status and next steps
+
+| Platform | Status | Next |
+|---|---|---|
+| Databricks | Terraform, upload script and notebooks 01 to 06 (keyframes, Whisper, Florence-2, OCR, chunks, transcript JSON, embeddings, search) written and run to the end on Free Edition. No job yet; the summary stage is not ported | Compare the results with the local run, and add a job |
+| AWS | Planned, folder empty | Terraform for the GPU stack and the scaling work, which the quota-limited Free Edition cannot show |
