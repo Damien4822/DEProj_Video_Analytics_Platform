@@ -13,8 +13,9 @@
 # MAGIC only when it has no vector from this model yet, or its text has changed since (`text_sha256`). `force` redoes the
 # MAGIC video. Vectors from different models sit side by side, keyed by `(chunk_id, model)`, like the local table.
 # MAGIC
-# MAGIC The default model is small and runs fine on CPU. For `BAAI/bge-m3` set the `model` widget and, if you like,
-# MAGIC `device` to `cuda`. The last cell prints the same numbers as the local SQL checks (model, dimension, chunks
+# MAGIC The default is `BAAI/bge-m3`, the model the local pipeline now uses (1024 dimensions). It is larger than
+# MAGIC `BAAI/bge-small-en-v1.5` (384): set the `model` widget to that one for a quick CPU run, or set `device` to
+# MAGIC `cuda` to speed up bge-m3 at the cost of GPU quota. The last cell prints the same numbers as the local SQL checks (model, dimension, chunks
 # MAGIC versus embedded), so the two sides can be compared.
 # MAGIC
 # MAGIC **Environment errors:** only versions should be changed. The last cell prints the versions that worked.
@@ -32,7 +33,7 @@ dbutils.library.restartPython()
 dbutils.widgets.text("catalog", "vidpipe", "Catalog name")
 dbutils.widgets.text("schema", "vidpipe", "Schema name")
 dbutils.widgets.text("filename", "", "Video file name (required)")
-dbutils.widgets.text("model", "BAAI/bge-small-en-v1.5", "Embedding model")
+dbutils.widgets.text("model", "BAAI/bge-m3", "Embedding model")
 dbutils.widgets.dropdown("device", "cpu", ["cpu", "cuda"], "Device")
 dbutils.widgets.text("chunk_version", "", "Chunk version (empty = all of the video's chunks)")
 dbutils.widgets.dropdown("force", "no", ["no", "yes"], "Redo finished work")
@@ -70,6 +71,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, FloatType, LongType, StringType, StructField, StructType, TimestampType
 
 from vidpipe.models.embedder import TextEmbedder
+from vidpipe.stage_timing import now, record_stage
 
 if device == "cuda":
     assert torch.cuda.is_available(), "no GPU on this compute: attach serverless GPU or set device=cpu"
@@ -123,6 +125,7 @@ print(f"{video_id}: {n_chunks} chunks, {len(todo_rows)} to embed with {model_nam
 # COMMAND ----------
 
 start = time.time()
+embed_started = now()
 dim = None
 if todo_rows:
     embedder = TextEmbedder(model_id=model_name, device=device)
@@ -140,6 +143,8 @@ if todo_rows:
     del embedder
     if device == "cuda":
         torch.cuda.empty_cache()
+    record_stage(spark, t("stage_timings"), video_id, "embed", embed_started, now(), model=model_name,
+                 note=f"{len(todo_rows)} chunks this run, device {device}")
 else:
     print("nothing to embed (use force=yes to redo)")
 

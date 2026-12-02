@@ -75,6 +75,7 @@ from pyspark.sql import Row
 
 from vidpipe.models.frame_describer import FrameDescriber
 from vidpipe.quality import clean_boxes, clean_segments
+from vidpipe.stage_timing import now, record_stage
 
 print("device:", device, "| cuda available:", torch.cuda.is_available())
 if device == "cuda":
@@ -121,6 +122,7 @@ audio_seconds = {}
 
 for video in videos:
     start = time.time()
+    audio_started = now()
     audio_seconds[video.video_id] = 0.0
     if not has_audio(video.storage_path):
         print(f"{video.filename}: no audio stream")
@@ -143,6 +145,8 @@ for video in videos:
                 end_s=s["end_s"], text=s["text"], model=whisper_model_name) for s in cleaned]
     replace_rows(t("audio_segments"), video.video_id, rows)
     audio_seconds[video.video_id] = time.time() - start
+    record_stage(spark, t("stage_timings"), video.video_id, "audio", audio_started, now(),
+                 model=whisper_model_name, note=f"device {device}")
     print(f"{video.filename}: {len(rows)} segments, language {info.language}, "
           f"{audio_seconds[video.video_id]:.1f}s for {video.duration_s:.0f}s of video")
 
@@ -176,6 +180,7 @@ def save_batch(video_id, segment_rows, object_rows, ocr_rows):
 
 for video in videos:
     start = time.time()
+    vision_started = now()
     if force:
         for name in ("visual_segments", "detected_objects", "ocr_items"):
             replace_rows(t(name), video.video_id, [])
@@ -221,6 +226,11 @@ for video in videos:
             print(f"  saved {n}/{len(todo)} frames ({time.time() - start:.0f}s)")
 
     vision_seconds[video.video_id] = time.time() - start
+    if todo:   # a run with nothing left to describe must not overwrite the real timing
+        record_stage(spark, t("stage_timings"), video.video_id, "vision", vision_started, now(),
+                     model=vision_model_name,
+                     note=f"{len(todo)} frames this run" + ("" if len(todo) == len(frames) else " (resumed)")
+                          + f", device {device}")
     per_frame = vision_seconds[video.video_id] / max(len(todo), 1)
     print(f"{video.filename}: {len(todo)} frames this run, {n_objects} objects, {n_ocr} text items, "
           f"{vision_seconds[video.video_id]:.1f}s ({per_frame:.2f}s per frame)")

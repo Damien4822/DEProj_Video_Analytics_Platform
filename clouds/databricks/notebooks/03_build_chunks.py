@@ -46,6 +46,7 @@ from pyspark.sql.types import DoubleType, LongType, StringType, StructField, Str
 
 from vidpipe.chunking import build_chunks
 from vidpipe.schemas.ids import chunk_version_for
+from vidpipe.stage_timing import now, record_stage
 
 # COMMAND ----------
 
@@ -98,6 +99,7 @@ print(f"{video.filename}: {duration_s:.0f}s, {len(audio)} audio segments, {len(v
 
 # COMMAND ----------
 
+chunks_started = now()
 chunks = build_chunks(video_id, duration_s, audio, visual, window_s, overlap_s)
 chunk_version = chunk_version_for(window_s, overlap_s)
 assert chunks, "no chunk has any content; check the audio and visual tables for this video"
@@ -115,6 +117,8 @@ table = t("chunks")
 if spark.catalog.tableExists(table):
     spark.sql(f"DELETE FROM {table} WHERE video_id = '{video_id}' AND chunk_version = '{chunk_version}'")
 spark.createDataFrame(rows, CHUNK_SCHEMA).write.mode("append").saveAsTable(table)
+record_stage(spark, t("stage_timings"), video_id, "chunks", chunks_started, now(),
+             note=f"version {chunk_version}, {len(rows)} chunks")
 print(f"{len(rows)} chunks saved for version {chunk_version}")
 
 # COMMAND ----------

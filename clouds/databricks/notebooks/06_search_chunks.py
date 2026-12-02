@@ -27,7 +27,7 @@ dbutils.widgets.text("catalog", "vidpipe", "Catalog name")
 dbutils.widgets.text("schema", "vidpipe", "Schema name")
 dbutils.widgets.text("query", "", "Question")
 dbutils.widgets.text("filename", "", "Only this video file (empty = all embedded videos)")
-dbutils.widgets.text("model", "BAAI/bge-small-en-v1.5", "Embedding model")
+dbutils.widgets.text("model", "BAAI/bge-m3", "Embedding model")
 dbutils.widgets.dropdown("device", "cpu", ["cpu", "cuda"], "Device")
 dbutils.widgets.text("limit", "5", "Number of results")
 

@@ -42,6 +42,7 @@ sys.path.insert(0, str(repo_root / "src"))
 from pyspark.sql.functions import current_timestamp
 from pyspark.sql.types import LongType, StringType, StructField, StructType
 
+from vidpipe.stage_timing import now, record_stage
 from vidpipe.timeline import build_transcript, content_sha256, serialize
 
 # COMMAND ----------
@@ -97,6 +98,7 @@ print(f"{v.filename}: {duration_s:.0f}s, {len(audio)} audio segments, {len(visua
 
 # COMMAND ----------
 
+timeline_started = now()
 source_url = getattr(v, "source_url", None)   # absent on rows written before notebook 01 added the column
 transcript = build_transcript(
     {"video_id": video_id, "title": None, "source_url": source_url, "filename": v.filename,
@@ -124,6 +126,7 @@ else:
     if spark.catalog.tableExists(table):
         spark.sql(f"DELETE FROM {table} WHERE video_id = '{video_id}'")
     df.write.mode("append").saveAsTable(table)
+    record_stage(spark, t("stage_timings"), video_id, "timeline", timeline_started, now())   # only when written
     print(f"transcript saved: {len(data) / 1e3:.0f} KB, sha256 {digest[:12]}")
 
 # COMMAND ----------

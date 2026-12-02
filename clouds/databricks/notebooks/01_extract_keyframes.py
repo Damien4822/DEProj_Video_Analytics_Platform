@@ -64,6 +64,7 @@ from pyspark.sql import Row
 from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
 
 from vidpipe.keyframes import iter_keyframes  # noqa: E402
+from vidpipe.stage_timing import now, record_stage  # noqa: E402
 
 
 def video_id_for(filename):
@@ -131,9 +132,11 @@ names = [filename]
 print(f"{len(names)} video(s) in {raw_dir}")
 for name in names:
     video_id = video_id_for(name)
+    started = now()
     video, rows = extract(os.path.join(raw_dir, name), video_id)
     replace_rows(videos_table, video_id, [video], VIDEO_SCHEMA)
     replace_rows(frames_table, video_id, rows)
+    record_stage(spark, f"{catalog}.{schema}.stage_timings", video_id, "frames", started, now())
     print(f"{name}: {len(rows)} keyframes of {video.duration_s:.1f}s -> {video_id}")
 
 # COMMAND ----------
