@@ -9,16 +9,23 @@ from botocore.exceptions import ClientError
 from vidpipe.config import cfg
 
 
+def client_kwargs(settings=cfg):
+    """boto3 arguments: a custom endpoint with static keys (RustFS), or AWS S3 with the default
+    credential chain (instance role, AWS_PROFILE) when S3_ENDPOINT is empty."""
+    if not settings.s3_endpoint:
+        return {"region_name": settings.s3_region}
+    return {
+        "endpoint_url": settings.s3_endpoint,
+        "aws_access_key_id": settings.s3_access_key,
+        "aws_secret_access_key": settings.s3_secret_key,
+        "region_name": settings.s3_region,
+        "config": Config(s3={"addressing_style": "path"}),
+    }
+
+
 @lru_cache(maxsize=1)
 def client():
-    return boto3.client(
-        "s3",
-        endpoint_url=cfg.s3_endpoint,
-        aws_access_key_id=cfg.s3_access_key,
-        aws_secret_access_key=cfg.s3_secret_key,
-        region_name="us-east-1",
-        config=Config(s3={"addressing_style": "path"}),
-    )
+    return boto3.client("s3", **client_kwargs())
 
 
 def to_uri(key):

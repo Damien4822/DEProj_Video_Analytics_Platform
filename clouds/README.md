@@ -5,7 +5,7 @@ Infrastructure as code and run scripts for moving the pipeline off the local Doc
 | Folder | Purpose |
 |---|---|
 | [`databricks/`](databricks/README.md) | Lakehouse/batch variant on Databricks Free Edition: Terraform for the schema and volumes, notebooks for keyframes, Whisper and Florence, a local script to upload videos. |
-| `aws/` | Reserved for the AWS stacks (persistent and ephemeral). |
+| [`aws/`](aws/README.md) | Scaling variant on AWS (`ap-southeast-1`): a persistent Terraform stack (S3, ECR, network, instance role, budget) and, next, an ephemeral stack for the GPU instances of one run. |
 
 ## Why two platforms
 
@@ -14,11 +14,15 @@ Infrastructure as code and run scripts for moving the pipeline off the local Doc
 
 ## AWS plan
 
-- **Compute**: an EC2 GPU instance (g4dn.xlarge, Deep Learning AMI) for the vision and Whisper workers. It is started for a batch and terminated after, since a GPU is only worth paying for while it works.
-- **Storage**: S3 replaces the local RustFS store. The code already talks the S3 API, so this is an endpoint change.
-- **Infrastructure as code**: Terraform with two stacks. A *persistent* stack (S3, networking, IAM, database) and an *ephemeral* stack (the GPU instance) that can be applied and destroyed per run, with an auto-terminate safeguard.
+The details, rationale and alternatives are in [`aws/README.md`](aws/README.md). In short:
+
+- **Region**: `ap-southeast-1` (Singapore). Hong Kong is opt-in and has less GPU capacity.
+- **Two Terraform stacks**: a *persistent* stack that costs almost nothing while idle (S3, ECR, VPC without NAT, instance role, budget alerts) and an *ephemeral* stack (the instances of one run) applied and destroyed per batch, with an auto-terminate safeguard.
+- **Kafka and Postgres in Docker on the instance**, from the local compose file, not MSK or RDS, which bill every hour.
+- **Storage**: S3 replaces RustFS. With `S3_ENDPOINT` empty, `vidpipe.storage` uses the instance role, so no AWS keys are kept in env files.
+- **Compute**: g4dn.xlarge (Deep Learning AMI) first as one box, then a CPU core instance plus GPU workers that autoscale on Kafka consumer lag.
 - **Access**: SSM Session Manager instead of open SSH ports.
-- **Prerequisite**: a GPU instance vCPU quota increase request.
+- **Prerequisite**: enough G and VT vCPU quota in the region (check it first; request an increase only if it is too low).
 
 The mapping from local services to cloud services is in [`docs/architecture.md`](../docs/architecture.md#local-to-cloud-mapping).
 
@@ -66,4 +70,4 @@ Never commit credentials. `clouds/.gitignore` excludes `*.env` (but keeps `*.env
 | Platform | Status | Next |
 |---|---|---|
 | Databricks | Terraform, upload script and notebooks 01 to 06 (keyframes, Whisper, Florence-2, OCR, chunks, transcript JSON, embeddings, search) written and run to the end on Free Edition. No job yet; the summary stage is not ported | Compare the results with the local run, and add a job |
-| AWS | Planned, folder empty | Terraform for the GPU stack and the scaling work, which the quota-limited Free Edition cannot show |
+| AWS | Persistent stack written (not applied yet) | GPU quota check, apply the persistent stack, then the ephemeral GPU stack |

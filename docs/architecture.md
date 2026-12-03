@@ -210,7 +210,7 @@ Scaling is by **consumer groups and partitions**: run more copies of a worker an
 
 ## Local to cloud mapping
 
-The local stack maps one-to-one onto managed services, so the pipeline code should not change, only configuration (endpoints and credentials). The per-platform plans and status are in [`clouds/README.md`](../clouds/README.md).
+The local stack maps one-to-one onto cloud services, so the pipeline code should not change, only configuration (endpoints and credentials). On AWS, Kafka and Postgres first stay in Docker on the run's EC2 instance, because MSK and RDS bill every hour while idle; S3 is reached through the instance role when `S3_ENDPOINT` is empty. The per-platform plans and status are in [`clouds/README.md`](../clouds/README.md).
 
 ```mermaid
 flowchart LR
@@ -221,9 +221,9 @@ flowchart LR
         L4[Workers on CPU]
     end
     subgraph AWS
-        A1[MSK or self-hosted Kafka]
+        A1[Kafka in Docker on EC2<br/>MSK as alternative]
         A2[S3]
-        A3[RDS Postgres + pgvector]
+        A3[Postgres + pgvector on EC2<br/>RDS as alternative]
         A4[EC2 GPU g4dn.xlarge<br/>Deep Learning AMI]
     end
     subgraph Databricks

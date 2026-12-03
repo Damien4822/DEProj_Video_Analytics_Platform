@@ -21,10 +21,14 @@ def _env(name, default):
 class Settings:
     kafka_bootstrap: str = _env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
+    # Local: the RustFS endpoint and its static keys. On AWS set S3_ENDPOINT to an empty string:
+    # storage then uses boto3's default credentials (the EC2 instance role, or AWS_PROFILE) and
+    # ignores the two keys, so no AWS secret is kept in an env file.
     s3_endpoint: str = _env("S3_ENDPOINT", "http://localhost:9000")
     s3_access_key: str = _env("S3_ACCESS_KEY", "vidpipeaccess")
     s3_secret_key: str = _env("S3_SECRET_KEY", "vidpipesecret123")
     s3_bucket: str = _env("S3_BUCKET", "vidpipe")
+    s3_region: str = _env("S3_REGION", _env("AWS_REGION", "us-east-1"))   # RustFS ignores it
 
     postgres_host: str = _env("POSTGRES_HOST", "localhost")
     postgres_port: str = _env("POSTGRES_PORT", "5432")
