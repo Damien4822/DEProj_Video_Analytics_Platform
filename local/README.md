@@ -252,6 +252,8 @@ The run passes when: every stage succeeded, the `pipeline.errors` topic is empty
 
 **Run record (local, containers):** 54 min lecture (3242 s, 3001 keyframes, 1149 audio segments), 93 chunks, all embedded with `bge-small` and with `bge-m3`. Total about 4 hours on a CPU VM from submit to the last stage; per-stage times were not noted at the time (the [run report](#record-a-run) can recover some of them if that database still exists), but the vision stage (Florence-2 on every keyframe) is the slow one, and `chunks` stays 0 until it finishes.
 
+A second run, a 48 min lecture, is compared stage by stage with Databricks in [`docs/benchmark-local-vs-databricks.md`](../docs/benchmark-local-vs-databricks.md).
+
 ### Record a run
 
 From `local/`, with Postgres up. The `stage_timings` table comes from `sql/007_run_timings.sql`; on a database created before it, run `python scripts/apply_sql.py` once.

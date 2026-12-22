@@ -165,6 +165,8 @@ Serverless compute is small, so keep to one video at a time. Notebook 02 prints 
 
 ## Checking the local and Databricks runs against each other
 
+A recorded comparison of both runs on one 48 min lecture is in [`docs/benchmark-local-vs-databricks.md`](../../docs/benchmark-local-vs-databricks.md).
+
 Notebooks 03 to 05 print the same quantities as the local SQL checks in [`local/README.md`](../../local/README.md#check-the-result-in-postgres), so the two runs can be compared side by side: chunks per video, vectors per model with their dimension, and chunks versus embedded (which should be equal). Run both on the same video and the same embedding model. The numbers should be close but not necessarily identical: video ids differ (the local id comes from the URL or file hash, the Databricks one from the file name), and model outputs can differ slightly between machines.
 
 ## Free Edition notes
