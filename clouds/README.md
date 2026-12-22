@@ -9,8 +9,8 @@ Infrastructure as code and run scripts for moving the pipeline off the local Doc
 
 ## Why two platforms
 
-- **Databricks (first):** validates the pipeline logic on managed cloud compute and gives baseline numbers (compute seconds per minute of video). Free Edition is quota-limited and serverless-only, so it cannot show scaling. Pros, cons and usage are in [`databricks/README.md`](databricks/README.md).
-- **AWS (next):** where scaling is tried with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. The plan is [below](#aws-plan).
+- **Databricks (first):** validates the pipeline logic on managed cloud compute and gives baseline numbers: about 62 s of stage time per minute of video, with a GPU for audio and vision ([benchmark](../docs/benchmark-local-vs-databricks.md)). Free Edition is quota-limited and serverless-only, so it cannot show scaling. Pros, cons and usage are in [`databricks/README.md`](databricks/README.md).
+- **AWS (later, paused for now):** where scaling is tried with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. The plan is [below](#aws-plan).
 
 ## AWS plan
 
@@ -69,5 +69,5 @@ Never commit credentials. `clouds/.gitignore` excludes `*.env` (but keeps `*.env
 
 | Platform | Status | Next |
 |---|---|---|
-| Databricks | Terraform, upload script and notebooks 01 to 06 (keyframes, Whisper, Florence-2, OCR, chunks, transcript JSON, embeddings, search) written and run to the end on Free Edition. No job yet; the summary stage is not ported | Compare the results with the local run, and add a job |
-| AWS | Persistent stack written (not applied yet) | GPU quota check, apply the persistent stack, then the ephemeral GPU stack |
+| Databricks | Terraform, upload script and notebooks 01 to 06 (keyframes, Whisper, Florence-2, OCR, chunks, transcript JSON, embeddings, search) written and run to the end on Free Edition. The job (`jobs.tf`) and the marts notebook (08) are written but not run yet; the summary stage is not ported | Apply and run the job. The comparison with the local run is in [the benchmark](../docs/benchmark-local-vs-databricks.md) |
+| AWS | Paused. Persistent stack written (not applied yet) | When resumed: GPU quota check, apply the persistent stack, then the ephemeral GPU stack |

@@ -29,14 +29,16 @@ dbutils.library.restartPython()
 dbutils.widgets.text("catalog", "vidpipe", "Catalog name")
 dbutils.widgets.text("schema", "vidpipe", "Schema name")
 dbutils.widgets.text("filename", "", "Video file name in raw (required)")
+dbutils.widgets.text("sample_fps", "1", "Frames sampled per second")
+dbutils.widgets.text("diff_threshold", "8", "Keyframe difference threshold (0-255)")
 catalog = dbutils.widgets.get("catalog")
 schema = dbutils.widgets.get("schema")
 filename = dbutils.widgets.get("filename").strip()
 assert catalog, "fill in the catalog widget at the top of the notebook"
 assert filename, "fill in the filename widget: the video in the raw volume to process"
 
-SAMPLE_FPS = 1.0       # same defaults as SAMPLE_FPS / DIFF_THRESHOLD in vidpipe.config
-DIFF_THRESHOLD = 8.0
+SAMPLE_FPS = float(dbutils.widgets.get("sample_fps"))   # same defaults as in vidpipe.config
+DIFF_THRESHOLD = float(dbutils.widgets.get("diff_threshold"))
 
 raw_dir = f"/Volumes/{catalog}/{schema}/raw"
 frames_dir = f"/Volumes/{catalog}/{schema}/frames"

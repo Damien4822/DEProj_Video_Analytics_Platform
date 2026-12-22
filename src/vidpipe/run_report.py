@@ -58,7 +58,8 @@ def build_timings(runs, facts):
     # Vision has no row of its own: bound it by the frame extractor and the first builder to finish.
     frames_done = succeeded_at("frames")
     builder_done = min(filter(None, map(succeeded_at, FINISH_ONLY_STAGES)), default=None)
-    complete = bool(facts["keyframe_count"]) and facts["frames_described"] >= facts["keyframe_count"]
+    complete = bool(facts["keyframe_count"]) and (
+        facts["frames_described"] + facts.get("frames_failed", 0) >= facts["keyframe_count"])
     if complete and frames_done and builder_done and builder_done >= frames_done:
         timings.append(_timing(
             "vision", "window", started_at=frames_done, finished_at=builder_done,
@@ -118,7 +119,7 @@ def build_checks(runs, facts):
         f"{facts['audio_segments']} of {facts['audio_expected']} segments")
     add("search", "every keyframe described",
         facts["keyframe_count"] and facts["frames_described"] == facts["keyframe_count"],
-        f"{facts['frames_described']} of {facts['keyframe_count']}")
+        f"{facts['frames_described']} of {facts['keyframe_count']}, {facts.get('frames_failed', 0)} failed")
     add("search", "chunks built", facts["chunks"] > 0, f"{facts['chunks']} chunks")
     if not facts["embeddings"]:
         add("search", "every chunk embedded", False, "no vectors stored")

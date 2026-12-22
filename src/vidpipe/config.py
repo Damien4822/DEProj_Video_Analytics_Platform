@@ -43,6 +43,8 @@ class Settings:
     # Keyframe selection and vision models (values from the video notebook).
     sample_fps: float = float(_env("SAMPLE_FPS", "1"))
     diff_threshold: float = float(_env("DIFF_THRESHOLD", "8.0"))
+    # Share of keyframes that may fail for good before the video is held back (see db.is_complete).
+    max_failed_frame_ratio: float = float(_env("MAX_FAILED_FRAME_RATIO", "0.05"))
     ocr_min_score: float = float(_env("OCR_MIN_SCORE", "0.5"))
     vision_model: str = _env("VISION_MODEL", "microsoft/Florence-2-base")
     vision_device: str = _env("VISION_DEVICE", "cpu")

@@ -188,8 +188,19 @@ for video in videos:
     frames = spark.table(t("frames")).where(f"video_id = '{video.video_id}'").orderBy("frame_idx").collect()
     done = set()
     if spark.catalog.tableExists(t("visual_segments")):
-        done = {r.frame_idx for r in spark.table(t("visual_segments"))
-                .where(f"video_id = '{video.video_id}'").select("frame_idx").collect()}
+        # A description counts only if its frame is still a keyframe at the same time. After notebook 01 ran with
+        # another threshold, the others are stale: remove them, or they would mix with the new frames.
+        start_of = {f.frame_idx: f.start_s for f in frames}
+        described = (spark.table(t("visual_segments")).where(f"video_id = '{video.video_id}'")
+                     .select("frame_idx", "start_s").collect())
+        done = {r.frame_idx for r in described if start_of.get(r.frame_idx) == r.start_s}
+        stale = sorted({r.frame_idx for r in described} - done)
+        if stale:
+            print(f"  removing {len(stale)} descriptions of frames from an earlier extraction")
+            idxs = ", ".join(map(str, stale))
+            for name in ("detected_objects", "ocr_items", "visual_segments"):
+                if spark.catalog.tableExists(t(name)):
+                    spark.sql(f"DELETE FROM {t(name)} WHERE video_id = '{video.video_id}' AND frame_idx IN ({idxs})")
     todo = [f for f in frames if f.frame_idx not in done]
     print(f"{video.filename}: {len(frames)} frames, {len(done)} already described, {len(todo)} to do")
 

@@ -93,6 +93,7 @@ class FrameDescribed(Message):
     object_count: int
     ocr_count: int
     vision_model: str
+    failed: bool = False                 # the frame was given up on; sent so the builders re-check completion
 
     def partition_key(self):
         return f"{self.video_id}:{self.frame_idx}"

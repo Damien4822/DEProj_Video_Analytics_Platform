@@ -148,7 +148,7 @@ def test_database_rejects_blank_chunk_text(conn, video_id):
 
 
 def test_completion_follows_the_stored_data(conn, video_id):
-    from services.chunk_builder.worker import is_complete
+    is_complete = db.is_complete
 
     db.upsert_video(conn, video_id, duration_s=10.0)
     assert not is_complete(db.get_progress(conn, video_id))                  # nothing finished

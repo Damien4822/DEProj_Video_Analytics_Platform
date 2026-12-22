@@ -21,6 +21,9 @@ x-worker-env: &worker-env
   POSTGRES_USER: ${POSTGRES_USER:?set in .env}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
   POSTGRES_DB: ${POSTGRES_DB:-vidpipe}
+  SAMPLE_FPS: ${SAMPLE_FPS:-1}
+  DIFF_THRESHOLD: ${DIFF_THRESHOLD:-8.0}
+  MAX_FAILED_FRAME_RATIO: ${MAX_FAILED_FRAME_RATIO:-0.05}
 
 x-worker: &worker
   profiles: [workers]

@@ -31,19 +31,19 @@ def handle(msg: VideoStored):
             uri = storage.upload_file(jpg, f"frames/{msg.video_id}/{idx:06d}.jpg")
             jpg.unlink()
             height, width = frame.shape[:2]
-            frames.append((idx, start_s, uri, width, height))
+            frames.append((idx, round(start_s, 3), uri, width, height))
 
     if not frames:
         raise ValueError(f"no frames could be decoded from {msg.filename}")
 
     # The count is stored and sent with every frame so a consumer can tell when all have arrived.
     with db.connect() as conn:
-        db.upsert_video(conn, msg.video_id, keyframe_count=len(frames))
+        db.set_keyframes(conn, msg.video_id, [(idx, start_s) for idx, start_s, *_ in frames])
     log.info("extracted %d keyframes from %s", len(frames), msg.video_id)
 
     return [
         FrameExtracted(
-            video_id=msg.video_id, run_id=msg.run_id, frame_idx=idx, start_s=round(start_s, 3),
+            video_id=msg.video_id, run_id=msg.run_id, frame_idx=idx, start_s=start_s,
             frame_uri=uri, frame_count=len(frames), width=width, height=height,
         )
         for idx, start_s, uri, width, height in frames

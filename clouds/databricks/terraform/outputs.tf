@@ -9,3 +9,8 @@ output "volume_paths" {
     name => "/Volumes/${v.catalog_name}/${v.schema_name}/${v.name}"
   }
 }
+
+output "job_id" {
+  description = "Id of the pipeline job, or null when repo_path is empty."
+  value       = one(databricks_job.pipeline[*].id)
+}

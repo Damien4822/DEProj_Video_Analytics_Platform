@@ -10,7 +10,7 @@ timeline. It is written to object storage, and video_timelines points to it.
 import logging
 
 from vidpipe import db, storage
-from vidpipe.kafka import run_worker
+from vidpipe.kafka import Emit, run_worker
 from vidpipe.schemas import AudioDone, FrameDescribed, TimelineReady, Topics
 from vidpipe.timeline import build_transcript, content_sha256, serialize
 
@@ -32,20 +32,28 @@ def handle(msg):
 
         existing = db.get_timeline(conn, msg.video_id)
         if existing and existing["content_sha256"] == digest:
-            log.info("timeline for %s unchanged, nothing to emit", msg.video_id)
-            return None
-
-        # The key is derived from the video, so a rebuild overwrites the same object.
-        uri = storage.put_bytes(data, f"timeline/{msg.video_id}/transcript.json", "application/json")
-        db.upsert_timeline(conn, msg.video_id, uri, digest, len(audio), len(visual))
-        db.record_stage(conn, msg.run_id, msg.video_id, STAGE, "succeeded")
+            if not db.events_owed(conn, msg.video_id, STAGE):
+                log.info("timeline for %s unchanged, nothing to emit", msg.video_id)
+                return None
+            uri = existing["timeline_uri"]     # stored earlier, but its event was never sent
+        else:
+            # The key is derived from the video, so a rebuild overwrites the same object.
+            uri = storage.put_bytes(data, f"timeline/{msg.video_id}/transcript.json", "application/json")
+            db.upsert_timeline(conn, msg.video_id, uri, digest, len(audio), len(visual))
+            db.owe_events(conn, msg.video_id, STAGE, digest)
 
     log.info("built timeline for %s: %d audio / %d visual segments -> %s",
              msg.video_id, len(audio), len(visual), uri)
-    return TimelineReady(
+
+    def sent():
+        with db.connect() as conn:
+            db.mark_events_sent(conn, msg.video_id, STAGE, digest)
+            db.record_stage(conn, msg.run_id, msg.video_id, STAGE, "succeeded")
+
+    return Emit([TimelineReady(
         video_id=msg.video_id, run_id=msg.run_id, timeline_uri=uri, duration_s=video["duration_s"],
         audio_segment_count=len(audio), visual_segment_count=len(visual),
-    )
+    )], sent)
 
 
 def main():

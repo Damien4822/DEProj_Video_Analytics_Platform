@@ -36,6 +36,7 @@ clouds/databricks/
 │   ├── provider.tf            empty provider block; host and token come from the environment
 │   ├── variables.tf           inputs: catalog_name (required), schema_name, workspace_name, volumes
 │   ├── main.tf                the schema and the volumes
+│   ├── jobs.tf                the notebooks in order as one serverless job (only when repo_path is set)
 │   └── outputs.tf             the schema name and the /Volumes/... paths for notebooks
 ├── notebooks/                 processing code, run on Databricks (pulled in through a Git folder)
 │   ├── 00_smoke_test.py       checks what the compute allows: packages, CPU/RAM, repo import, network
@@ -45,7 +46,8 @@ clouds/databricks/
 │   ├── 04_build_transcript.py whole-video transcript JSON (for a summarizing LLM) -> `video_timelines` table
 │   ├── 05_embed_chunks.py     one vector per chunk (same TextEmbedder as local) -> `chunk_embeddings` table
 │   ├── 06_search_chunks.py    semantic search over the stored vectors (read-only)
-│   └── 07_run_timings.py      stage timings of one video from `stage_timings` (read-only)
+│   ├── 07_run_timings.py      stage timings of one video from `stage_timings` (read-only)
+│   └── 08_build_marts.py      analytics tables: cost per video minute, time per stage, object screen time
 └── scripts/                   helpers that run on your own machine
     └── upload_video.py        download a video with yt-dlp, upload it to the `raw` volume, delete the local copy
 ```
@@ -87,6 +89,8 @@ source clouds/use.sh databricks                                                 
 | `DATABRICKS_WAREHOUSE_ID` | no | Id of a SQL warehouse (the last part of its HTTP path under SQL Warehouses > Connection details). Lets the upload script check the `videos` table for already-processed URLs; without it that check is skipped |
 | `TF_VAR_catalog_name` | yes | Name of your existing catalog (see the Catalog view) |
 | `TF_VAR_schema_name` | no | Defaults to `vidpipe` |
+| `TF_VAR_repo_path` | no | Workspace path of the Git folder with this repo; set it to create the job ([Step 5](#step-5-run-everything-as-a-job)) |
+| `TF_VAR_vision_device` | no | Device of notebook 02 in the job, `cpu` by default |
 | `TF_VAR_workspace_name` | no | Label used only in the schema comment |
 
 Never commit `databricks.env`, tokens or `*.tfvars`.
@@ -155,13 +159,28 @@ python clouds/databricks/scripts/upload_video.py "<video url>"      # after `sou
 1. Create a **Git folder** in the workspace that clones this repo, so notebooks can import `src/vidpipe`. After each push, press Pull.
 2. Open `notebooks/00_smoke_test`, attach serverless compute, fill in the `catalog` widget and run it.
 3. Have the video in `raw` first (Step 3). Run `01_extract_keyframes`, then `02_transcribe_and_describe` (attach serverless **GPU** for 02, or set its `device` widget to `cpu`).
-4. **One video at a time:** both notebooks require the `filename` widget (the video's name in `raw`, e.g. `abc123.webm`) and stop if it is empty, so nothing else in `raw` is processed. Notebook 02 is resumable: it skips audio that is already transcribed and frames that are already described, and saves vision results every `write_every` frames, so a quota cut loses at most one batch. After re-running 01 on a video, set 02's `force` widget to `yes` so it redoes that video.
+4. **One video at a time:** both notebooks require the `filename` widget (the video's name in `raw`, e.g. `abc123.webm`) and stop if it is empty, so nothing else in `raw` is processed. Notebook 02 is resumable: it skips audio that is already transcribed and frames that are already described, and saves vision results every `write_every` frames, so a quota cut loses at most one batch. After re-running 01 with another `diff_threshold` or `sample_fps`, just run 02 again: it removes the descriptions of frames that are no longer keyframes and describes the new ones.
 5. After 02 has finished a video, run `03_build_chunks` and `04_build_transcript` with the same `filename`. They run on plain serverless CPU, install no packages and stop with a message if 02 has not described every keyframe. 03 has `window_s` and `overlap_s` widgets (45 and 10 by default); other values create a separate `chunk_version` beside the old chunks. 04 writes nothing when the rebuilt JSON is identical. If either fails on `import pydantic`, install it with `%pip install pydantic` and restart Python.
    Then `05_embed_chunks` (the default is now `BAAI/bge-m3`, the same as the local pipeline; set `model` to `BAAI/bge-small-en-v1.5` for a quick CPU run, or `device` to `cuda` to speed up bge-m3 at the cost of GPU quota) and `06_search_chunks` (type a question in the `query` widget; keep its `model` equal to 05's). 05 is resumable and re-embeds a chunk only when its text changed; 06 only reads. Last, `07_run_timings` (only the `filename` widget) shows the stage timings, like the Timings table of the local run record.
 6. The notebook files begin with a `# /// script` header (`environment_version = "6"`; 00 and 01 also name `base_environment = "databricks_ai_v6"`). Databricks writes it when a notebook is saved from the workspace, and it selects the serverless environment the notebook ran on. Keep it, so a re-run uses the same base environment as the successful run; 02 has none and relies on its own pins.
 7. Each notebook installs its own pinned packages in its first `%pip` cell. If a version error appears, fix only the versions and copy the working pins back into the repo. Notebook 02 prints the versions that worked in its last cell. It pins `av` and `nvidia-cublas-cu12` and preloads the cuBLAS 12 library on GPU, because the GPU image ships a newer CUDA than `ctranslate2` (under faster-whisper) expects; `faster-whisper` itself is not pinned yet.
 
 Serverless compute is small, so keep to one video at a time. Notebook 02 prints seconds of compute per minute of video, for the scaling notes.
+
+## Step 5: run everything as a job
+
+`terraform/jobs.tf` defines the job `vidpipe-pipeline`: keyframes, describe, then chunks and transcript side by side, embeddings and marts. **Written but not applied yet**, so read the plan before applying. It needs the Git folder from Step 4.
+
+```bash
+export TF_VAR_repo_path="/Workspace/Users/<you>/DEProj_Video_Analytics_Platform"   # or put it in databricks.env
+cd clouds/databricks/terraform
+terraform validate && terraform plan      # expect one new databricks_job
+terraform apply
+```
+
+Pull the Git folder first, then start the job from **Jobs & Pipelines > vidpipe-pipeline > Run now with different settings**, with `filename` set to the video's name in `raw`.
+
+The job's compute has no GPU, so notebook 02 runs on `cpu`, which is slow. To use the GPU, run 01 and 02 by hand as in Step 4 and then start the job with the same `filename` and `diff_threshold`: 02 is resumable and skips the finished work.
 
 ## Checking the local and Databricks runs against each other
 
@@ -180,7 +199,8 @@ Notebooks 03 to 05 print the same quantities as the local SQL checks in [`local/
 
 Also planned: raw audio in Unity Catalog volumes, and serving embeddings through Databricks Vector Search (endpoints are restricted on Free Edition). If Spark is ever adopted, shared logic such as `FrameDescriber` is written once and used by both the Kafka worker and a Spark `mapInPandas` variant.
 
-1. `jobs.tf`: a serverless job that runs the notebooks in order.
-2. The summary stage is not ported: it needs an LLM server, which Free Edition does not give us.
+1. Apply and run the job, with a higher keyframe threshold, and compare it with the [recorded run](../../docs/benchmark-local-vs-databricks.md).
+2. Find out why keyframe extraction is about 7 times slower here than locally.
+3. The summary stage is not ported: it needs an LLM server, which Free Edition does not give us.
 
 Heavier models (larger Whisper and Florence-2 variants) and frame batching are left for the AWS stack, where GPU time is not rationed by a quota.

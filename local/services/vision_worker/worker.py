@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 describer = FrameDescriber()   # models load on the first frame, once per process
 
 
-def handle(msg: FrameExtracted) -> FrameDescribed:
+def handle(msg: FrameExtracted):
     with tempfile.TemporaryDirectory() as tmp:
         path = storage.download_file(msg.frame_uri, Path(tmp) / "frame.jpg")
         frame = cv2.imread(str(path))
@@ -38,6 +38,9 @@ def handle(msg: FrameExtracted) -> FrameDescribed:
         log.warning("quality %s frame %d: %s", msg.video_id, msg.frame_idx, issue)
 
     with db.connect() as conn:
+        if not db.is_current_frame_set(conn, msg.video_id, msg.frame_count):
+            log.warning("frame %d of %s is from an earlier extraction, skipping", msg.frame_idx, msg.video_id)
+            return None
         db.replace_visual_frame(
             conn, msg.video_id, msg.frame_idx, msg.start_s, msg.frame_uri, caption,
             cfg.vision_model, objects, ocr,
@@ -52,6 +55,21 @@ def handle(msg: FrameExtracted) -> FrameDescribed:
     )
 
 
+def give_up(msg: FrameExtracted, exc):
+    """Store a placeholder for a frame that failed for good, and tell the builders: this may have been
+    the last frame they were waiting for. The original message is on pipeline.errors for a replay."""
+    with db.connect() as conn:
+        if not db.is_current_frame_set(conn, msg.video_id, msg.frame_count):
+            return None
+        db.record_frame_failure(conn, msg.video_id, msg.frame_idx, msg.start_s, msg.frame_uri,
+                                cfg.vision_model, f"{type(exc).__name__}: {exc}")
+    return FrameDescribed(
+        video_id=msg.video_id, run_id=msg.run_id, frame_idx=msg.frame_idx, start_s=msg.start_s,
+        frame_count=msg.frame_count, caption="", object_count=0, ocr_count=0,
+        vision_model=cfg.vision_model, failed=True,
+    )
+
+
 def main():
     run_worker(
         stage=STAGE,
@@ -60,6 +78,7 @@ def main():
         in_model=FrameExtracted,
         out_topic=Topics.FRAME_DESCRIBED,
         handler=handle,
+        on_failed=give_up,
         track_run=False,     # one processing_runs row per frame would be noise; failures are still recorded
     )
 

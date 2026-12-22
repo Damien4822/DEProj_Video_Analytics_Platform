@@ -116,6 +116,78 @@ def replace_visual_frame(conn, video_id, frame_idx, start_s, frame_uri, caption,
         )
 
 
+def set_keyframes(conn, video_id, frames):
+    """Register a video's keyframes, given as (frame_idx, start_s) pairs.
+
+    Descriptions of frames that are not in this set are deleted: after a re-run with another
+    threshold or sample rate they would otherwise count towards completion and mix with the new ones."""
+    upsert_video(conn, video_id, keyframe_count=len(frames))
+    conn.execute(
+        """
+        DELETE FROM visual_segments s
+        WHERE s.video_id = %s AND NOT EXISTS (
+            SELECT 1 FROM unnest(%s::int[], %s::float8[]) AS k(frame_idx, start_s)
+            WHERE k.frame_idx = s.frame_idx AND k.start_s = s.start_s)
+        """,
+        (video_id, [idx for idx, _ in frames], [start_s for _, start_s in frames]),
+    )
+
+
+def is_current_frame_set(conn, video_id, frame_count):
+    """False when the video's keyframes were extracted again, with another count, since this message was sent.
+
+    Holds a share lock on the video row until the transaction ends, so set_keyframes cannot run
+    between this check and the caller's write. Vision workers do not block each other."""
+    row = conn.execute("SELECT keyframe_count FROM videos WHERE video_id = %s FOR SHARE",
+                       (video_id,)).fetchone()
+    return bool(row) and row["keyframe_count"] == frame_count
+
+
+def record_frame_failure(conn, video_id, frame_idx, start_s, frame_uri, model, error):
+    """Placeholder for a frame that failed for good. An existing description is kept."""
+    conn.execute(
+        """
+        INSERT INTO visual_segments (video_id, frame_idx, start_s, frame_uri, model, error)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (video_id, frame_idx) DO NOTHING
+        """,
+        (video_id, frame_idx, start_s, frame_uri, model, error),
+    )
+
+
+def owe_events(conn, video_id, output, content_sha256):
+    """Note, in the transaction that stores an output, that its events still have to be sent."""
+    conn.execute(
+        """
+        INSERT INTO output_events (video_id, output, content_sha256)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (video_id, output) DO UPDATE SET
+            content_sha256 = EXCLUDED.content_sha256,
+            published_at   = NULL,
+            updated_at     = now()
+        """,
+        (video_id, output, content_sha256),
+    )
+
+
+def events_owed(conn, video_id, output):
+    return conn.execute(
+        "SELECT 1 FROM output_events WHERE video_id = %s AND output = %s AND published_at IS NULL",
+        (video_id, output),
+    ).fetchone() is not None
+
+
+def mark_events_sent(conn, video_id, output, content_sha256):
+    """Settle the events of this content. If the output was rebuilt meanwhile, the newer events stay owed."""
+    conn.execute(
+        """
+        UPDATE output_events SET published_at = now(), updated_at = now()
+        WHERE video_id = %s AND output = %s AND content_sha256 = %s
+        """,
+        (video_id, output, content_sha256),
+    )
+
+
 def lock_video(conn, video_id):
     """Serialise work on one video until the transaction ends (e.g. two chunk builders racing)."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (video_id,))
@@ -126,7 +198,10 @@ def get_progress(conn, video_id):
     return conn.execute(
         """
         SELECT v.video_id, v.duration_s, v.keyframe_count, v.audio_segment_count,
-               (SELECT count(*) FROM visual_segments s WHERE s.video_id = v.video_id) AS frames_described
+               (SELECT count(*) FROM visual_segments s
+                WHERE s.video_id = v.video_id AND s.error IS NULL) AS frames_described,
+               (SELECT count(*) FROM visual_segments s
+                WHERE s.video_id = v.video_id AND s.error IS NOT NULL) AS frames_failed
         FROM videos v WHERE v.video_id = %s
         """,
         (video_id,),
@@ -134,16 +209,20 @@ def get_progress(conn, video_id):
 
 
 def is_complete(progress):
-    """Audio finished, keyframes extracted, and every keyframe described.
+    """Audio finished, keyframes extracted, and every keyframe described or failed for good.
 
+    A few failed frames do not hold the video back, but more than cfg.max_failed_frame_ratio of them do
+    (one is always tolerated): then something is wrong with the stage, not with a frame.
     progress is a get_progress() row. Both builders (chunks, timeline) use this check."""
-    return bool(
-        progress
-        and progress["duration_s"] is not None
-        and progress["audio_segment_count"] is not None
-        and progress["keyframe_count"] is not None
-        and progress["frames_described"] >= progress["keyframe_count"]
-    )
+    if not (progress
+            and progress["duration_s"] is not None
+            and progress["audio_segment_count"] is not None
+            and progress["keyframe_count"] is not None):
+        return False
+    total, described, failed = (progress[k] for k in ("keyframe_count", "frames_described", "frames_failed"))
+    if described + failed < total:
+        return False
+    return failed == 0 or (described > 0 and failed <= max(1, total * cfg.max_failed_frame_ratio))
 
 
 def load_timeline(conn, video_id):
@@ -350,7 +429,10 @@ def get_run_facts(conn, video_id):
     facts = conn.execute(
         """
         SELECT v.title, v.duration_s, v.keyframe_count, v.audio_segment_count AS audio_expected,
-               (SELECT count(*) FROM visual_segments s WHERE s.video_id = v.video_id) AS frames_described,
+               (SELECT count(*) FROM visual_segments s
+                WHERE s.video_id = v.video_id AND s.error IS NULL) AS frames_described,
+               (SELECT count(*) FROM visual_segments s
+                WHERE s.video_id = v.video_id AND s.error IS NOT NULL) AS frames_failed,
                (SELECT count(*) FROM audio_segments a WHERE a.video_id = v.video_id) AS audio_segments,
                (SELECT count(*) FROM chunks c WHERE c.video_id = v.video_id) AS chunks,
                EXISTS (SELECT 1 FROM video_timelines t WHERE t.video_id = v.video_id) AS has_timeline,
