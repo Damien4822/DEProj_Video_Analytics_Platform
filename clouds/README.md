@@ -5,14 +5,14 @@ Infrastructure as code and run scripts for moving the pipeline off the local Doc
 | Folder | Purpose |
 |---|---|
 | [`databricks/`](databricks/README.md) | Lakehouse/batch variant on Databricks Free Edition: Terraform for the schema and volumes, notebooks for keyframes, Whisper and Florence, a local script to upload videos. |
-| [`aws/`](aws/README.md) | Scaling variant on AWS (`ap-southeast-1`): a persistent Terraform stack (S3, ECR, network, instance role, budget) and, next, an ephemeral stack for the GPU instances of one run. |
+| [`aws/`](aws/README.md) | Scaling variant on AWS (`ap-southeast-1`): a persistent Terraform stack (S3, ECR, network, instance role, budget) and the design of an ephemeral GPU stack. Not deployed. |
 
 ## Why two platforms
 
-- **Databricks (first):** validates the pipeline logic on managed cloud compute and gives baseline numbers: about 62 s of stage time per minute of video, with a GPU for audio and vision ([benchmark](../docs/benchmark-local-vs-databricks.md)). Free Edition is quota-limited and serverless-only, so it cannot show scaling. Pros, cons and usage are in [`databricks/README.md`](databricks/README.md).
-- **AWS (later, paused for now):** where scaling is tried with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. The plan is [below](#aws-plan).
+- **Databricks** validates the pipeline logic on managed cloud compute and gives baseline numbers: about 62 s of stage time per minute of video, with a GPU for audio and vision ([benchmark](../docs/benchmark-local-vs-databricks.md)). Free Edition is quota-limited and serverless-only, so it cannot show scaling. Pros, cons and usage are in [`databricks/README.md`](databricks/README.md).
+- **AWS** is the design for scaling with a configuration we choose: workers consuming a backlog, autoscaling on video length, heavier models on larger GPUs, and a URL that starts processing as an event. See the [AWS design](#aws-design).
 
-## AWS plan
+## AWS design
 
 The details, rationale and alternatives are in [`aws/README.md`](aws/README.md). In short:
 
@@ -64,10 +64,3 @@ Start here: **[`databricks/README.md`](databricks/README.md)**. It also has the 
 - Python and `pip` for the helper scripts. Each platform lists its own packages in its own `requirements.txt`.
 
 Never commit credentials. `clouds/.gitignore` excludes `*.env` (but keeps `*.env.example`), `*.tfvars`, Terraform state and `.terraform/`.
-
-## Status and next steps
-
-| Platform | Status | Next |
-|---|---|---|
-| Databricks | Terraform, upload script and notebooks 01 to 06 (keyframes, Whisper, Florence-2, OCR, chunks, transcript JSON, embeddings, search) written and run to the end on Free Edition. The job (`jobs.tf`) and the marts notebook (08) are written but not run yet; the summary stage is not ported | Apply and run the job. The comparison with the local run is in [the benchmark](../docs/benchmark-local-vs-databricks.md) |
-| AWS | Paused. Persistent stack written (not applied yet) | When resumed: GPU quota check, apply the persistent stack, then the ephemeral GPU stack |

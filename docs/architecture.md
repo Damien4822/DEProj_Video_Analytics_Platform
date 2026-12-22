@@ -209,11 +209,11 @@ Scaling is by **consumer groups and partitions**: run more copies of a worker an
 - The slow stage is vision (one model call per keyframe), so `frame.extracted` and `frame.described` have 6 partitions, which caps parallel vision workers at 6. The other topics have 3.
 - Workers are stateless and read inputs from object storage, so they can run on any machine.
 - Local development runs the same code with one worker per stage on a single broker (replication factor 1).
-- For a long video (for example a 2-hour talk), the first levers are fewer frames (a higher diff threshold or a lower sample rate) and a GPU, before adding more workers. Spark was evaluated and is **not** planned for now: the workload is a per-frame model call, which worker pods handle more simply. It can be revisited for very large batches.
+- For a long video (for example a 2-hour talk), the first levers are fewer frames (a higher diff threshold or a lower sample rate) and a GPU, before adding more workers. Spark was evaluated and is **not** used: the workload is a per-frame model call, which worker pods handle more simply. It can be revisited for very large batches.
 
 ## Local to cloud mapping
 
-The local stack maps one-to-one onto cloud services, so the pipeline code should not change, only configuration (endpoints and credentials). On AWS, Kafka and Postgres first stay in Docker on the run's EC2 instance, because MSK and RDS bill every hour while idle; S3 is reached through the instance role when `S3_ENDPOINT` is empty. The per-platform plans and status are in [`clouds/README.md`](../clouds/README.md).
+The local stack maps one-to-one onto cloud services, so the pipeline code should not change, only configuration (endpoints and credentials). On AWS, Kafka and Postgres first stay in Docker on the run's EC2 instance, because MSK and RDS bill every hour while idle; S3 is reached through the instance role when `S3_ENDPOINT` is empty. The per-platform designs are in [`clouds/README.md`](../clouds/README.md).
 
 ```mermaid
 flowchart LR

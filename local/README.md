@@ -17,7 +17,6 @@ How to run the pipeline on a laptop or VM: Kafka, an S3-compatible store and Pos
 11. [Analytics views](#analytics-views)
 12. [Failures and tests](#failures-and-tests)
 13. [Known constraints](#known-constraints)
-14. [Status and next steps](#status-and-next-steps)
 
 ## Folder layout
 
@@ -251,11 +250,9 @@ SELECT * FROM video_progress WHERE video_id = '<video_id>';               -- fra
 SELECT model, dim, count(*) FROM chunk_embeddings GROUP BY model, dim;   -- one row per model, 384 for the default and 1024 for bge-m3
 ```
 
-The run passes when: every stage succeeded, the `pipeline.errors` topic is empty in Kafka UI, `chunks` equals `embedded`, `pytest` reports no skipped database tests, and `search.py` returns timestamped chunks from the video. Record the run with the report below. Only then update the status rows in [Status and next steps](#status-and-next-steps).
+The run passes when: every stage succeeded, the `pipeline.errors` topic is empty in Kafka UI, `chunks` equals `embedded`, `pytest` reports no skipped database tests, and `search.py` returns timestamped chunks from the video.
 
-**Run record (local, containers):** 54 min lecture (3242 s, 3001 keyframes, 1149 audio segments), 93 chunks, all embedded with `bge-small` and with `bge-m3`. Total about 4 hours on a CPU VM from submit to the last stage; per-stage times were not noted at the time (the [run report](#record-a-run) can recover some of them if that database still exists), but the vision stage (Florence-2 on every keyframe) is the slow one, and `chunks` stays 0 until it finishes.
-
-A second run, a 48 min lecture, is compared stage by stage with Databricks in [`docs/benchmark-local-vs-databricks.md`](../docs/benchmark-local-vs-databricks.md).
+For measured times on a 48 min lecture, see the [benchmark](../docs/benchmark-local-vs-databricks.md). Vision (Florence-2 on every keyframe) is the slow stage, and `chunks` stays 0 until it finishes.
 
 ### Record a run
 
@@ -289,7 +286,7 @@ WHERE video_id = '<video_id>' AND run_id = '<run_id>' ORDER BY finished_at;
 
 ## Choose the keyframe threshold
 
-Vision time grows with the number of keyframes, so this is the cheapest way to make a run faster. The 54 min lecture kept 3001 of about 3240 samples with the default threshold of 8, so almost nothing was filtered. From `local/`:
+Vision time grows with the number of keyframes, so this is the cheapest way to make a run faster. The default threshold of 8 filters little on some lectures: two of them kept 82% and 93% of the samples. From `local/`:
 
 ```bash
 python scripts/tune_keyframes.py talk.mp4                                              # count per threshold
@@ -322,37 +319,6 @@ Failures land on the `pipeline.errors` topic (visible in Kafka UI) and as a `fai
 - **CPU only**, which keeps it portable but slow for long videos. For GPU numbers see the [comparison with Databricks](../docs/benchmark-local-vs-databricks.md).
 - **Memory is tight on a small VM.** Whisper, Florence-2 and the summary LLM each need RAM. Run the summarizer after the vision workers have finished, or use a smaller model (`LLM_MODEL=qwen2.5:1.5b`).
 - **YouTube downloads** need a JavaScript runtime (Deno 2+ or Node 20+) and `yt-dlp[default]`.
+- **A failed summary needs a manual replay**, because the summarizer does not retry (see [containers](#or-run-the-workers-in-containers)).
+- **Search is vector-only.** Topical questions work well, but a short exact phrase is not always ranked first; combining it with Postgres full-text search would help.
 - **Florence-2 pins**: `transformers==4.49.0`, `trust_remote_code`, eager attention, `use_cache=False`.
-
-## Status and next steps
-
-The pipeline has been run from ingest to semantic search, transcript and summary on a 48 min lecture ([run and timings](../docs/benchmark-local-vs-databricks.md)). That run was made before the event-delivery and failed-frame changes, which have their own row below.
-
-| Area | Status |
-| --- | --- |
-| Audio transcription notebook (faster-whisper) | Working |
-| Single-image CV + OCR notebook | Working |
-| Video notebook: audio + keyframe visuals + OCR, merged timeline JSON | Working |
-| Video download (yt-dlp) in the setup notebook | Working |
-| Local infra definition (Kafka, S3-compatible store, Postgres + pgvector via Docker Compose) | Verified in the run to semantic search |
-| Topic config + idempotent topic-creation script | Verified in the run to semantic search |
-| Message schemas, Postgres/S3/Kafka helpers, quality checks (`src/vidpipe`) | Unit-tested; used in the run to semantic search |
-| Ingest (`scripts/ingest_video.py`: download or take a file, store, announce) | Verified in the run to semantic search |
-| Audio worker (ffmpeg + faster-whisper) | Verified in the run to semantic search (1149 audio segments on the 54 min lecture) |
-| Downloader worker and `submit_video.py` (optional route through Kafka) | Written |
-| Frame extractor and vision worker (Florence-2 + OCR) | Verified in containers on a 54 min lecture (3001 keyframes) |
-| Chunk builder (time-window chunks of speech, scene and on-screen text) | Verified in containers (93 chunks for the 54 min lecture). It builds only once the whole video is described, so on a long video `chunks` stays 0 until the vision stage finishes |
-| Timeline builder (whole-video transcript JSON, same shape as the notebook output) | Run end to end on the 48 min lecture |
-| Summarizer (local LLM through Ollama: short summary with key moments, from the transcript) | Run end to end with `qwen2.5:3b` on the 48 min lecture, on the second attempt: the first failed until Ollama was restarted by hand (see the `OLLAMA_HOST` setup in [containers](#or-run-the-workers-in-containers)) |
-| Embedder (sentence-transformers, default `BAAI/bge-small-en-v1.5`: one vector per chunk in pgvector) and the `scripts/search.py` semantic search | Verified end to end in containers with both `bge-small` and `bge-m3` (93 of 93 chunks embedded with each); search returns sensible timestamped chunks, but short keyword-like queries do not always rank the exact phrase first (hybrid search would help) |
-| Run report (`scripts/run_report.py`) and `stage_timings` table | Run against the pipeline database on the 48 min lecture |
-| Event delivery, re-extraction and failed-frame handling (`008_reliability.sql`), analytics views (`009_marts.sql`) | Tests pass on a plain Postgres with a faked Kafka; not yet run in the full stack |
-| Postgres schema | Tables for `videos`, `processing_runs`, audio, visual, chunk, timeline and embeddings (with views for segment end times and per-video progress); those on the path to semantic search are verified |
-
-The notebooks are the proof of the extraction logic; the Kafka services move the same logic into independent, scalable workers.
-
-Next:
-
-1. Run the full stack again with the event-delivery and failed-frame changes, and with a higher keyframe threshold.
-2. Record a scaling benchmark (1 versus N vision workers) with that threshold.
-3. Compare search quality between embedding models on more queries. Topical queries land on the right region, but a short exact-phrase query ranked it only 5th, so hybrid search (vector + Postgres full-text) is a possible step.

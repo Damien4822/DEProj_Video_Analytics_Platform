@@ -4,12 +4,14 @@ Terraform for the AWS variant of the pipeline: the place where scaling is tried 
 
 Region: **`ap-southeast-1` (Singapore)**, a variable. Hong Kong (`ap-east-1`) was considered: it is an opt-in region with fewer instance types and less GPU Spot capacity, and is usually dearer.
 
+**Not deployed.** The persistent stack exists as Terraform that has not been applied; the ephemeral stack is a design.
+
 ## Design: two stacks
 
 | Stack | What | Lifetime | Cost while idle |
 |---|---|---|---|
 | `terraform/persistent/` | S3 bucket, ECR repositories for the 4 images, VPC with public subnets and a free S3 gateway endpoint, a security group with no inbound ports, the instance role (S3 for this bucket only, ECR pull, SSM, CloudWatch), an optional monthly budget with email alerts | Applied once, kept | A few cents (S3 and ECR storage) |
-| `terraform/ephemeral/` (next) | The instances of one run: a g4dn.xlarge with the compose stack, later a CPU core instance plus a GPU Auto Scaling group | Applied per batch, destroyed after; auto-terminate as a safeguard | Nothing once destroyed |
+| `terraform/ephemeral/` (design only) | The instances of one run: a g4dn.xlarge with the compose stack, later a CPU core instance plus a GPU Auto Scaling group | Applied per batch, destroyed after; auto-terminate as a safeguard | Nothing once destroyed |
 
 ### Current approach and rationale
 
@@ -84,12 +86,11 @@ terraform output
 
 The budget sends a confirmation email that has to be accepted once. `terraform destroy` refuses to delete a non-empty bucket or ECR repository unless `TF_VAR_force_destroy=true`.
 
-## Status and next steps
+## Rollout
 
-| Phase | Status |
-|---|---|
-| 0. Account (existing paid account), GPU quota check | To do (your side) |
-| 1. Persistent stack | Written; `terraform validate` and `apply` not run yet |
-| 2. Ephemeral stack v1: one g4dn.xlarge with the compose stack, S3 instead of RustFS, Ollama on the host, auto-terminate | Next |
-| 3. Split: CPU core instance plus a GPU Auto Scaling group scaled on Kafka consumer lag of `frame.extracted` (at most 6 workers, one per partition) | Planned |
-| 4. Event-driven: an upload to S3 triggers a Lambda that sends `video.requested` | Planned |
+The design is meant to be built in steps, each usable on its own:
+
+1. **Persistent stack**, after checking the GPU quota.
+2. **One instance**: a g4dn.xlarge with the compose stack, S3 instead of RustFS, Ollama on the host, and auto-terminate.
+3. **Split**: a CPU core instance plus a GPU Auto Scaling group that follows the Kafka consumer lag of `frame.extracted`, with at most 6 workers (one per partition).
+4. **Event-driven**: an upload to S3 triggers a Lambda that sends `video.requested`.
